@@ -1,9 +1,38 @@
 #!/bin/sh
-# One-shot clean-room Android APK build for Pizza Tower (arm64-v8a, Lazy JIT):
-#   tools/build.sh --lazy   -> out/PizzaTower-Android-Lazy-<version>.apk
+# One-shot clean-room Android APK build for Pizza Tower (arm64-v8a):
+#   tools/build.sh --lazy            -> out/PizzaTower-Android-Lazy-<version>.apk
+#   tools/build.sh --aot <cache.bin> -> out/PizzaTower-Android-AOT-<version>.apk with the cache baked
+#                                       into the APK assets (self-build AOT; the Lazy JIT stays the
+#                                       fallback for anything the harvested cache does not contain)
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
+
+MODE=lazy
+CACHE=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --lazy) MODE=lazy ;;
+    --aot) MODE=aot; CACHE=${2:-}; [ $# -gt 1 ] && shift ;;
+    --aot=*) MODE=aot; CACHE=${1#--aot=} ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+ASSETS="$ROOT/android/app/src/main/assets/jit_cache"
+rm -rf "$ASSETS"
+if [ "$MODE" = aot ]; then
+  [ -n "$CACHE" ] || { echo "--aot needs a cache file: ./build.sh --aot <cache.bin>" >&2; exit 2; }
+  [ -s "$CACHE" ] || { echo "cache file not found or empty: $CACHE" >&2; exit 2; }
+  case "$(basename "$CACHE")" in
+    ptjit-v*-aarch64-*.bin) ;;
+    *) echo "warning: $(basename "$CACHE") is not named ptjit-v<N>-aarch64-<pe-sha16>.bin;" \
+            "the runtime ignores a cache that does not match the imported game copy" >&2 ;;
+  esac
+  mkdir -p "$ASSETS"
+  cp "$CACHE" "$ASSETS/"
+  echo "== AOT: baked $(basename "$CACHE") ($(wc -c < "$CACHE") bytes) into the APK assets"
+fi
 
 SDK=${ANDROID_SDK:-/sdk}
 [ -d "$SDK/ndk/27.3.13750724" ] || { echo "ANDROID_SDK ($SDK) has no ndk/27.3.13750724"; exit 1; }
@@ -48,7 +77,11 @@ echo "sdk.dir=$SDK" > android/local.properties
 (cd android && sh ./gradlew -q --no-daemon assembleRelease)
 VER=$(grep -o 'versionName = "[^"]*"' android/app/build.gradle.kts | cut -d'"' -f2)
 mkdir -p out
-OUT="out/PizzaTower-Android-Lazy-$VER.apk"
+if [ "$MODE" = aot ]; then
+  OUT="out/PizzaTower-Android-AOT-$VER.apk"
+else
+  OUT="out/PizzaTower-Android-Lazy-$VER.apk"
+fi
 
 # Release signing: same keystore as before, v2 + v3 requested (v1 off, v4 off), 16 KiB aligned
 # uncompressed libs for 16 KiB-page devices. apksigner omits the v2 block on its own once

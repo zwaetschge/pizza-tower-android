@@ -31,7 +31,7 @@ import java.util.List;
 
 /** Localized EN/DE launcher for Pizza Tower on Android: data import, options, and launch. */
 public class Launcher extends Activity {
-    private static final int PICK_FOLDER = 1, PICK_PACK = 2, PICK_DRIVER = 3;
+    private static final int PICK_FOLDER = 1, PICK_PACK = 2, PICK_DRIVER = 3, SAVE_CACHE = 4;
     static final String PREFS = "pizzatower";
     static final String PREF_FULL_RES = "full_res";
     private TextView status;
@@ -155,6 +155,11 @@ public class Launcher extends Activity {
         copyLog.setOnClickListener(v -> copyLog());
         col.addView(copyLog);
 
+        Button exportCache = new Button(this);
+        exportCache.setText(R.string.btn_aot_export);
+        exportCache.setOnClickListener(v -> exportCache());
+        col.addView(exportCache);
+
         TextView help = new TextView(this);
         help.setTextColor(Color.rgb(200, 174, 162));
         help.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
@@ -171,6 +176,7 @@ public class Launcher extends Activity {
         setContentView(sv);
         refreshDrivers();
         refresh();
+        installBakedCache();
     }
 
     @Override protected void onResume() {
@@ -200,13 +206,26 @@ public class Launcher extends Activity {
         }
     }
 
-    private long jitCacheBytes() {
-        File dir = new File(userDir(this), "jit_cache");
-        File[] fs = dir.listFiles();
-        if (fs == null) return 0;
-        long sum = 0;
-        for (File f : fs) if (f.isFile() && f.getName().endsWith(".bin")) sum += f.length();
-        return sum;
+    private long jitCacheBytes() { return JitCache.bytes(this); }
+
+    // ---- Self-build AOT cache -----------------------------------------------------------------
+
+    /** Copies a cache baked into the APK assets into files/user/jit_cache/ (first start only). */
+    private void installBakedCache() {
+        new Thread(() -> JitCache.installFromAssets(this), "pizzatower-aot").start();
+    }
+
+    private void exportCache() {
+        File[] caches = JitCache.present(this);
+        if (caches.length == 0) {
+            Toast.makeText(this, getString(R.string.aot_export_none), Toast.LENGTH_LONG).show();
+            return;
+        }
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/octet-stream");
+        i.putExtra(Intent.EXTRA_TITLE, caches[0].getName());
+        startActivityForResult(i, SAVE_CACHE);
     }
 
     private void startGame() {
@@ -443,6 +462,11 @@ public class Launcher extends Activity {
         if (res != RESULT_OK || data == null) return;
         Uri uri = data.getData();
         if (uri == null) return;
+        if (req == SAVE_CACHE) {
+            JitCache.Result r = JitCache.exportTo(this, uri);
+            Toast.makeText(this, r.message, Toast.LENGTH_LONG).show();
+            return;
+        }
         if (req == PICK_DRIVER) { importDriver(uri); return; }
         if (req == PICK_PACK) { unpackUri(uri); return; }
         if (req != PICK_FOLDER) return;
