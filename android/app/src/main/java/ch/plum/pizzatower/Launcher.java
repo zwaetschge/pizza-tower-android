@@ -31,7 +31,7 @@ import java.util.List;
 
 /** Localized EN/DE launcher for Pizza Tower on Android: data import, options, and launch. */
 public class Launcher extends Activity {
-    private static final int PICK_FOLDER = 1, PICK_PACK = 2, PICK_DRIVER = 3, SAVE_CACHE = 4;
+    private static final int PICK_FOLDER = 1, PICK_PACK = 2, PICK_DRIVER = 3, SAVE_CACHE = 4, SAVE_LOG = 5;
     static final String PREFS = "pizzatower";
     static final String PREF_FULL_RES = "full_res";
     private TextView status;
@@ -154,6 +154,11 @@ public class Launcher extends Activity {
         copyLog.setText(R.string.btn_copy_log);
         copyLog.setOnClickListener(v -> copyLog());
         col.addView(copyLog);
+
+        Button exportLog = new Button(this);
+        exportLog.setText(R.string.btn_export_log);
+        exportLog.setOnClickListener(v -> exportLog());
+        col.addView(exportLog);
 
         Button exportCache = new Button(this);
         exportCache.setText(R.string.btn_aot_export);
@@ -295,7 +300,11 @@ public class Launcher extends Activity {
 
     // ---- Copy log with a diagnostic header ---------------------------------------------------
 
-    private void copyLog() {
+    /** Field holding the report while the SAF picker is open (Android kills the dialog context). */
+    private String pendingLogText;
+
+    /** Full report: 6-line diagnostic header + filtered runtime log (0 lines = whole log). */
+    private String buildLogText(int tailLines) {
         StringBuilder sb = new StringBuilder();
         sb.append(getString(R.string.log_header_title)).append('\n');
         sb.append("APK: ").append(apkVersion()).append(BuildConfig.LAZY_JIT ? ", Lazy JIT" : ", AOT").append(")\n");
@@ -310,10 +319,44 @@ public class Launcher extends Activity {
                 ? "full display" : (GameActivity.NATIVE_W + "x" + GameActivity.NATIVE_H + " (1:1)")).append("\n");
         sb.append("Game: ").append(gameDir(this).getAbsolutePath()).append(" (")
                 .append(GameImporter.installed(gameDir(this)) ? "ready" : "missing").append(")\n");
-        sb.append("---- runtime.log ----\n").append(logTail(400));
+        sb.append("---- runtime.log ----\n").append(logTail(tailLines));
+        return sb.toString();
+    }
+
+    private void copyLog() {
+        String text = buildLogText(400);
         ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Pizza Tower log", sb.toString()));
+        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Pizza Tower log", text));
         Toast.makeText(this, getString(R.string.log_copied), Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * Saves the same report as a .txt file through SAF so it can be attached to a GitHub issue
+     * (issue comment boxes reject long logs). No storage permission is needed.
+     */
+    private void exportLog() {
+        pendingLogText = buildLogText(0);
+        String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+                .format(new java.util.Date());
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("text/plain");
+        i.putExtra(Intent.EXTRA_TITLE, "pizzatower-log-" + stamp + ".txt");
+        startActivityForResult(i, SAVE_LOG);
+    }
+
+    private void writePendingLog(Uri uri) {
+        String text = pendingLogText != null ? pendingLogText : buildLogText(0);
+        try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
+            if (os == null) throw new java.io.IOException("openOutputStream returned null");
+            os.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            os.flush();
+            Toast.makeText(this, getString(R.string.log_exported, text.length() / 1024), Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(this, getString(R.string.log_export_failed, String.valueOf(e.getMessage())), Toast.LENGTH_LONG).show();
+        } finally {
+            pendingLogText = null;
+        }
     }
 
     private String apkVersion() {
@@ -358,7 +401,11 @@ public class Launcher extends Activity {
         try (BufferedReader r = new BufferedReader(new FileReader(log))) {
             String line;
             while ((line = r.readLine()) != null) {
+                // Teardown noise, per-object reference chatter and audio-decode spam must not push
+                // the startup lines out of a report attached to a GitHub issue.
                 if (line.contains("paused (surface detached)") || line.contains("surface 0x0")) continue;
+                if (line.contains("(ref instance ") || line.contains("Decoding ogg ")) continue;
+                if (line.startsWith("[guest] Audio group ")) continue;
                 if (!lines.isEmpty() && lines.get(lines.size() - 1).equals(line)) continue;
                 lines.add(line);
             }
@@ -366,7 +413,8 @@ public class Launcher extends Activity {
             return "(runtime.log unreadable: " + e + ")";
         }
         StringBuilder sb = new StringBuilder();
-        for (int i = Math.max(0, lines.size() - n); i < lines.size(); i++) sb.append(lines.get(i)).append('\n');
+        int from = n > 0 ? Math.max(0, lines.size() - n) : 0;
+        for (int i = from; i < lines.size(); i++) sb.append(lines.get(i)).append('\n');
         return sb.toString();
     }
 
@@ -462,6 +510,10 @@ public class Launcher extends Activity {
         if (res != RESULT_OK || data == null) return;
         Uri uri = data.getData();
         if (uri == null) return;
+        if (req == SAVE_LOG) {
+            writePendingLog(uri);
+            return;
+        }
         if (req == SAVE_CACHE) {
             JitCache.Result r = JitCache.exportTo(this, uri);
             Toast.makeText(this, r.message, Toast.LENGTH_LONG).show();
