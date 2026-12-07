@@ -30,6 +30,7 @@ public class GameActivity extends SDLActivity {
     static native void nativeSetPad(int buttons, int lt, int rt, int lx, int ly, int rx, int ry);
 
     @Override protected void onCreate(Bundle b) {
+        VkDriver.writeConf(this);
         super.onCreate(b);
         if (mSurface == null) return;
         if (mLayout != null)

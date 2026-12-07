@@ -35,6 +35,9 @@ void w64_shutdown(int code)
     _exit(code);
 }
 
+int ds_vk_driver_init(const char *userdir);
+const char *ds_vk_driver_summary(void);
+
 static void env_from_property(void)
 {
     char v[PROP_VALUE_MAX] = "";
@@ -223,6 +226,10 @@ __attribute__((visibility("default"))) int SDL_main(int argc, char *argv[])
     snprintf(logp, sizeof logp, "%s/runtime.log", w64_userdir);
     unlink(logp);
     setenv("W64_LOGFILE", logp, 0);
+    /* Vulkan driver before DXVK creates its instance: system loader, or a driver .so imported
+     * in the launcher (user/driver.conf). Failure falls back to the system driver. */
+    ds_vk_driver_init(w64_userdir);
+    w64_log("[android] Vulkan driver: %s", ds_vk_driver_summary());
     if (getenv("W64_TRACE")) w64_trace = atoi(getenv("W64_TRACE"));
     { extern int g_eh_trace; if (getenv("W64_EH_TRACE")) g_eh_trace = 1; }
     if (chdir(w64_gamedir)) {}

@@ -27,3 +27,15 @@
 - **Live Gameplay (`Pizza Tower Entrance`)**: Verified live Mach Run with green afterimages, jumping, grabbing, taunting, and walking up to the John Gutter level gate (`docs/shot_*.jpg`).
 - **Performance**: Locked **60.0 fps** on CPU software Vulkan (Mesa Lavapipe).
 - **Audio**: All 4 FMOD Studio banks (`Master.bank`, `music.bank`, `sfx.bank`, `Master.strings.bank`) load cleanly; live FMOD Studio WASAPI stereo output (`peak 0.63–0.789`, **`0 of 1000 blocks short`**).
+
+## Custom Vulkan driver support (v0.2.0)
+
+- Launcher: `Auto | System | Custom (<driver>)` with SAF import of an Adrenotools pack (`.zip` with
+  `meta.json` + `.so`, selected by `libraryName`) or a plain ARM64 `.so`; ELF validation
+  (`EM_AARCH64`), unpack into `files/drivers/<name>/`, `user/driver.conf`, one-tap removal.
+- Native (`runtime/src/vk_driver.c`): `dlopen` + `vkCreateInstance`/`vkEnumeratePhysicalDevices`
+  probe, then DXVK's Vulkan entry point is redirected; every failure path logs and keeps the
+  system driver. `TMPDIR`/`MESA_SHADER_CACHE_DIR` → `user/driver_cache`.
+- Diagnostics: driver line is line 1 of `user/runtime.log` and part of the Copy-log header.
+- Build: `0.2.0` / `versionCode 2`, same keystore (SHA-256 `a870bb26…d7228`), v3-signed (v1/v4 off),
+  16 KiB aligned, `scripts/audit-clean-tree.py` PASS. No device was connected for the on-device check.
